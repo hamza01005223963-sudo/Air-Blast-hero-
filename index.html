@@ -1,0 +1,1311 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Air Blast Adventure</title>
+    <meta
+      name="description"
+      content="Air Blast Adventure - 2D action game by SEBOVA STUDIOS"
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="manifest" href="manifest.json" />
+    <link rel="icon" href="icon-192.png" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="i18n.js"></script>
+    <script>
+      // Safety net: if an OLD service worker from a previous version is still
+      // controlling this page, it can keep serving a stale cached copy forever
+      // even after we ship fixes. Force-clear any old registrations + caches
+      // once, then reload, so every visit is guaranteed to run the latest code.
+      (function () {
+        if (sessionStorage.getItem("abh_sw_cleared_v1")) return;
+        if (!("serviceWorker" in navigator)) return;
+        Promise.all([
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => Promise.all(regs.map((r) => r.unregister()))),
+          window.caches
+            ? caches
+                .keys()
+                .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            : Promise.resolve(),
+        ])
+          .then(() => {
+            sessionStorage.setItem("abh_sw_cleared_v1", "1");
+            location.reload();
+          })
+          .catch(() => {});
+      })();
+      // Auto-detect touch capability so the on-screen joystick/action buttons
+      // only show on touch devices (mobile/tablet) and stay hidden on a
+      // computer with mouse+keyboard. The player can also override this from
+      // Settings (touchControlsEnabled), which takes priority when set. Runs
+      // before the body paints, so there's no flash of controls that
+      // immediately appear/disappear.
+      (function () {
+        var hasTouch =
+          "ontouchstart" in window ||
+          (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
+          (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+        var show = hasTouch;
+        try {
+          var raw = localStorage.getItem("abh_device_settings") || localStorage.getItem("airBlastHero_save_v2");
+          var parsed = raw ? JSON.parse(raw) : null;
+          // Only an explicit choice from Settings overrides auto-detection;
+          // the default value stored in a fresh save must not.
+          if (
+            parsed &&
+            parsed.touchControlsUserSet === true &&
+            typeof parsed.touchControlsEnabled === "boolean"
+          )
+            show = parsed.touchControlsEnabled;
+        } catch (e) {}
+        document.documentElement.classList.add(show ? "has-touch" : "no-touch");
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="gameContainer">
+      <canvas id="gameCanvas"></canvas>
+      <!-- PHASE 15 — Network Debug Mode. Hidden unless ?debug=1 is in the
+       URL (see game.js). Not part of normal play, no gameplay hookup. -->
+      <div
+        id="netDebugPanel"
+        class="hidden"
+        style="
+          position: fixed;
+          top: 6px;
+          left: 6px;
+          z-index: 9999;
+          background: rgba(0, 0, 0, 0.72);
+          color: #5cff8a;
+          font-family: monospace;
+          font-size: 11px;
+          line-height: 1.5;
+          padding: 8px 10px;
+          border-radius: 6px;
+          pointer-events: none;
+          white-space: pre;
+          direction: ltr;
+          text-align: left;
+          max-width: 60vw;
+        "
+      ></div>
+      <div id="flashOverlay"></div>
+      <div id="transitionOverlay"></div>
+      <div id="connCheckOverlay" class="hidden">
+        <img id="connCheckImg" src="" alt="" />
+        <p id="connCheckText" class="hidden"></p>
+      </div>
+      <!-- Development notice: shown on every launch until dismissed -->
+      <div id="devNotice" class="devNotice" role="dialog" aria-modal="true">
+        <div class="devNoticePanel">
+          <h2 data-i18n="dev.title">🚧 اللعبة لسه تحت التطوير</h2>
+          <p data-i18n="dev.body">
+            لو عندك شكوى أو اقتراح، تواصل معانا على تيك توك:
+          </p>
+          <a
+            class="devNoticeLink"
+            href="https://www.tiktok.com/@1_obito_uchiha_08?is_from_webapp=1&amp;sender_device=pc"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="dev.link"
+            >📱 افتح حساب تيك توك</a
+          >
+          <button class="menuBtn" id="devNoticeOkBtn" data-i18n="dev.ok">
+            تمام، فهمت
+          </button>
+        </div>
+      </div>
+
+      <!-- Ad overlay (placeholder until the ad videos are added) -->
+      <div id="adOverlay" class="adOverlay hidden">
+        <div class="adPanel">
+          <video
+            id="adVideo"
+            class="adVideo hidden"
+            playsinline
+            controls
+          ></video>
+          <p id="adSoonText" data-i18n="ad.soon">الإعلانات جاية قريب 📺</p>
+          <button
+            class="menuBtn secondary"
+            id="adCloseBtn"
+            data-i18n="ad.close"
+          >
+            إغلاق
+          </button>
+        </div>
+      </div>
+
+      <div id="overviewBadge" class="hidden" data-i18n="ov.hint">
+        🔍 وضع المخطط — حرّك بالأسهم أو اسحب · T للرجوع
+      </div>
+      <div id="hellVignette"></div>
+      <div id="floatingTextLayer"></div>
+      <div id="tutorialHint"></div>
+
+      <!-- HUD -->
+      <div id="hud">
+        <div id="statsWrap">
+          <div id="barsCol">
+            <div id="healthWrap">
+              <div id="healthBar"><div id="healthFill"></div></div>
+              <div id="healthText">100/100</div>
+            </div>
+            <div id="energyWrap">
+              <div id="energyBar"><div id="energyFill"></div></div>
+              <div id="energyText">⚡ 100</div>
+            </div>
+            <div id="batteryWrap" class="hidden">
+              <div id="batteryBar"><div id="batteryFill"></div></div>
+              <div id="batteryText">🔋 0%</div>
+            </div>
+            <div id="activeFx"></div>
+          </div>
+          <button
+            id="bagBtn"
+            class="iconBtn"
+            title="I"
+            data-i18n-aria="bag.title"
+            data-i18n-title="bag.title"
+          >
+            🎒
+          </button>
+        </div>
+        <div id="centerStats">
+          <div id="levelIndicator">1/30</div>
+          <div id="statsRow">
+            <div id="scoreIndicator">🏆 0</div>
+            <div id="gemIndicator">💎 0/0</div>
+          </div>
+          <div id="comboIndicator" class="hidden"></div>
+          <div id="timeAttackTimer" class="hidden"></div>
+          <div id="survivalWaveIndicator" class="hidden"></div>
+          <div id="specialModeBadge" class="hidden"></div>
+        </div>
+        <div id="hudBtns">
+          <button
+            id="worldMapBtn"
+            class="iconBtn"
+            title="M"
+            data-i18n-aria="wmap.title"
+            data-i18n-title="wmap.title"
+          >
+            🗺️
+          </button>
+          <button id="overviewBtn" class="iconBtn" title="T">🔍</button>
+          <button id="pauseBtn" class="iconBtn">⏸</button>
+        </div>
+      </div>
+
+      <div id="mpPingIndicator" class="hidden">
+        <span id="mpPingDot" class="mpPingDot"></span>
+        <span id="mpPingText">...</span>
+      </div>
+
+      <div id="versusHud" class="hidden">
+        <div class="versusSide versusMe">
+          <div class="versusLabel" data-i18n="versus.me">أنا</div>
+          <div class="versusBarWrap">
+            <div id="versusMeFill" class="versusBarFill"></div>
+          </div>
+        </div>
+        <div id="versusRoundPips" class="versusRoundPips"></div>
+        <div class="versusSide versusPeer">
+          <div class="versusBarWrap">
+            <div
+              id="versusPeerFill"
+              class="versusBarFill versusBarFillPeer"
+            ></div>
+          </div>
+          <div class="versusLabel" data-i18n="versus.opp">الخصم</div>
+        </div>
+      </div>
+
+      <div id="coopHud" class="hidden">
+        <div id="coopWaveText" class="coopHudLine">🌊 1/5</div>
+        <div id="coopEnemiesText" class="coopHudLine">👾 0</div>
+        <div id="coopDownWrap" class="hidden">
+          <div class="coopDownLabel" data-i18n="coop.down">
+            لقد سقطت! استنى صاحبك يوصلك 🆘
+          </div>
+          <div class="coopReviveBarWrap">
+            <div id="coopReviveFill" class="coopReviveBarFill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="ffaHud" class="hidden">
+        <div id="ffaAliveText" class="coopHudLine">⚔️ 0/0</div>
+      </div>
+
+      <div id="raceHud" class="hidden">
+        <div id="raceRankText" class="coopHudLine">🏁</div>
+        <div id="raceStandingList" class="raceStandingList"></div>
+      </div>
+
+      <div id="bossRushHud" class="hidden">
+        <div id="bossRushText" class="coopHudLine">👹 1/3</div>
+      </div>
+
+      <div id="huntedHud" class="hidden">
+        <div id="huntedStatusText" class="coopHudLine">🎯</div>
+      </div>
+
+      <div id="mpEmoteWrap" class="hidden">
+        <div id="mpEmotePanel" class="hidden">
+          <button class="mpEmoteBtn" data-emote="wave">👋</button>
+          <button class="mpEmoteBtn" data-emote="like">👍</button>
+          <button class="mpEmoteBtn" data-emote="laugh">😂</button>
+          <button class="mpEmoteBtn" data-emote="help">🆘</button>
+          <button class="mpEmoteBtn" data-emote="here">📍</button>
+          <button class="mpEmoteBtn" data-emote="gg">🎉</button>
+        </div>
+        <button id="mpEmoteToggleBtn" class="iconBtn">😊</button>
+      </div>
+
+      <div id="bossBarWrap" class="hidden">
+        <div id="bossName" data-i18n="boss.name">الزعيم</div>
+        <div id="bossBar"><div id="bossFill"></div></div>
+        <div id="bossPhaseText"></div>
+      </div>
+
+      <!-- Controls -->
+      <div id="controls">
+        <div id="joystickZone">
+          <div id="joystickBase">
+            <div id="joystickThumb"></div>
+          </div>
+        </div>
+        <div id="actionButtons">
+          <div class="actionRow actionRowTop">
+            <button
+              id="weaponBtn"
+              class="actionBtn weaponBtn"
+              aria-label="تبديل السلاح"
+              data-i18n-aria="btn.weaponAria"
+            >
+              <span class="btnLabel" data-i18n-html="btn.weapon"
+                >🔄<br />تبديل</span
+              >
+            </button>
+            <button
+              id="airPushBtn"
+              class="actionBtn airPushBtn hidden"
+              aria-label="دفعة هوائية"
+              data-i18n-aria="btn.airpushAria"
+            >
+              <span class="btnLabel" data-i18n-html="btn.airpush"
+                >🌬️<br />دفعة</span
+              >
+            </button>
+            <button
+              id="dashBtn"
+              class="actionBtn dashBtn"
+              aria-label="داش"
+              data-i18n-aria="btn.dashAria"
+            >
+              <span class="btnLabel" data-i18n-html="btn.dash"
+                >🌀<br />داش</span
+              >
+            </button>
+          </div>
+          <div class="actionRow">
+            <button id="pulseBtn" class="actionBtn pulseBtn">
+              <span class="btnLabel">⚡</span>
+            </button>
+            <button id="blastBtn" class="actionBtn blastBtn">
+              <span class="btnLabel">💨<br />Air Blast</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inventory bag overlay (not a .screen: it must never trigger the screen-switching logic) -->
+      <div id="bagOverlay" class="hidden">
+        <div class="bagPanel" role="dialog" aria-modal="true">
+          <h2 data-i18n="bag.title">🎒 الشنطة</h2>
+          <p
+            class="subtitle bagMpNote hidden"
+            id="bagMpNote"
+            data-i18n="bag.mpNote"
+          >
+            اللعب الجماعي مستمر — العناصر للعرض فقط ولا تُستخدم هنا.
+          </p>
+          <div id="bagMsg" role="status" aria-live="polite"></div>
+          <p class="subtitle" id="bagEmpty" data-i18n="bag.empty">
+            الشنطة فاضية — اشترِ Power-ups من المتجر في القائمة الرئيسية.
+          </p>
+          <div id="bagList"></div>
+          <button
+            class="menuBtn secondary"
+            id="bagCloseBtn"
+            data-i18n="bag.close"
+          >
+            إغلاق
+          </button>
+        </div>
+      </div>
+
+      <!-- World Map overlay (Open World Foundation: visible from the start, shows discovered vs dark/undiscovered areas) -->
+      <div id="worldMapOverlay" class="hidden">
+        <div class="worldMapPanel" role="dialog" aria-modal="true">
+          <h2 data-i18n="wmap.title">🗺️ خريطة العالم المترابط</h2>
+          <p class="subtitle" data-i18n="wmap.sub">
+            المناطق المكتشفة مضاءة · المناطق غير المكتشفة مظلمة ومخفية (اضغط M للإغلاق)
+          </p>
+          <canvas id="worldMapCanvas" width="760" height="320"></canvas>
+          <div id="worldMapLegend"></div>
+          <button
+            class="menuBtn secondary"
+            id="worldMapCloseBtn"
+            data-i18n="wmap.close"
+          >
+            إغلاق الخريطة
+          </button>
+        </div>
+      </div>
+
+      <!-- Screens -->
+      <div id="profileScreen" class="screen">
+        <div class="screenPanel profPanel">
+          <h1 data-i18n="prof.title">SAVE PROFILES</h1>
+          <p class="subtitle" data-i18n="prof.sub">Pick a player or create a new profile</p>
+          <div id="profList" class="profList"></div>
+          <p id="profEmpty" class="profEmpty hidden" data-i18n="prof.empty"></p>
+          <div class="profActions">
+            <button class="menuBtn" id="profPlayBtn" data-i18n="prof.play">PLAY</button>
+            <div class="profRow">
+              <button class="menuBtn secondary" id="profRenameBtn" data-i18n="prof.rename">RENAME</button>
+              <button class="menuBtn secondary profDanger" id="profDeleteBtn" data-i18n="prof.delete">DELETE</button>
+            </div>
+            <button class="menuBtn secondary" id="profCreateBtn" data-i18n="prof.create">CREATE NEW PROFILE</button>
+          </div>
+        </div>
+        <div id="profModal" class="profModal hidden" role="dialog" aria-modal="true">
+          <div class="profModalBox">
+            <h2 id="profModalTitle"></h2>
+            <p id="profModalText"></p>
+            <input id="profModalInput" class="seedInput hidden" type="text" autocomplete="off" spellcheck="false" />
+            <p id="profModalErr" class="profErr" role="alert"></p>
+            <div class="profRow">
+              <button class="menuBtn secondary" id="profModalCancel" data-i18n="prof.cancel">Cancel</button>
+              <button class="menuBtn" id="profModalOk" data-i18n="prof.ok">OK</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="menuScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h1>AIR BLAST ADVENTURE</h1>
+          <p id="activeProfileLabel" class="profCurrent hidden"></p>
+          <p class="subtitle" data-i18n="menu.subtitle">
+            لا قفز... فقط اندفاع هوائي
+          </p>
+          <button class="menuBtn" id="startBtn" data-i18n="menu.start">
+            ابدأ اللعبة
+          </button>
+          <button class="menuBtn secondary" id="switchProfileBtn" data-i18n="prof.switch">Switch profile</button>
+          <button
+            class="menuBtn secondary"
+            id="upgradesBtn"
+            data-i18n="menu.upgrades"
+          >
+            ⭐ الترقيات
+          </button>
+          <button class="menuBtn secondary" id="shopBtn" data-i18n="menu.shop">
+            🛒 المتجر
+          </button>
+          <div class="menuRow">
+            <button class="infoBtn" id="infoBtn" data-i18n="menu.info">
+              ℹ️ معلومات اللعبة
+            </button>
+            <button class="infoBtn" id="settingsBtn" data-i18n="menu.settings">
+              ⚙️ الإعدادات
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="modeSelectScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h1 data-i18n="mode.title">اختار عايز تلعب إزاي</h1>
+          <p class="subtitle" data-i18n="mode.sub">فردي، ولا مع صحابك؟</p>
+          <p class="subtitle modeLockHint hidden" id="modeLockHint" data-i18n="mode.lockHint">🔒 باقي الأوضاع هتتفتح بعد ما تخلّص القصة</p>
+          <div class="modeGrid">
+            <button class="modeGridBtn primary" id="modeStoryBtn">
+              <span class="modeIcon">🎮</span
+              ><span class="modeLabel" data-i18n="mode.story"
+                >لعب فردي (قصة)</span
+              >
+            </button>
+            <button class="modeGridBtn" id="continueBtn">
+              <span class="modeIcon">▶️</span
+              ><span class="modeLabel" data-i18n-lbl="mode.continue"
+                >استكمال - المرحلة <span id="continueLevelNum"></span
+              ></span>
+            </button>
+            <button class="modeGridBtn" id="singModeBtn">
+              <span class="modeIcon">🎤</span
+              ><span class="modeLabel" data-i18n="mode.sing"
+                >غنيها يا معلم</span
+              >
+            </button>
+            <button class="modeGridBtn" id="levelSelectBtn">
+              <span class="modeIcon">🗺️</span
+              ><span class="modeLabel" data-i18n="mode.levelSelect"
+                >اختيار المرحلة</span
+              >
+            </button>
+            <button class="modeGridBtn hidden" id="timeAttackBtn">
+              <span class="modeIcon">⏱️</span
+              ><span class="modeLabel" data-i18n="mode.timeAttack"
+                >تحدي الوقت</span
+              >
+            </button>
+            <button class="modeGridBtn" id="survivalBtn">
+              <span class="modeIcon">🌊</span
+              ><span class="modeLabel" data-i18n="mode.survival"
+                >وضع البقاء</span
+              >
+            </button>
+            <button class="modeGridBtn" id="practiceModeBtn">
+              <span class="modeIcon">🧪</span
+              ><span class="modeLabel" data-i18n="mode.practice"
+                >وضع التمرين</span
+              >
+            </button>
+            <button class="modeGridBtn" id="hardcoreModeBtn">
+              <span class="modeIcon">💀</span
+              ><span class="modeLabel" data-i18n="mode.hardcore"
+                >الحياة الواحدة</span
+              >
+            </button>
+            <button class="modeGridBtn" id="scoreAttackBtn">
+              <span class="modeIcon">🎯</span
+              ><span class="modeLabel" data-i18n="mode.scoreAttack"
+                >تحدي النقاط</span
+              >
+            </button>
+            <button class="modeGridBtn" id="multiplayerBtn">
+              <span class="modeIcon">⚔️</span
+              ><span class="modeLabel" data-i18n="mode.duel"
+                >مواجهة 1×1 (من غير إنترنت)</span
+              >
+            </button>
+            <button class="modeGridBtn" id="mpRoomsBtn">
+              <span class="modeIcon">🌍</span
+              ><span class="modeLabel" data-i18n="mode.rooms"
+                >غرف اللاعبين (حتى 20)</span
+              >
+            </button>
+          </div>
+          <button
+            class="menuBtn secondary"
+            id="modeBackBtn"
+            data-i18n="common.back"
+          >
+            🔙 رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="seedScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h1 data-i18n="seed.title">🌱 Seed العالم</h1>
+          <p class="subtitle" data-i18n="seed.sub">
+            اكتب Seed عشان تلعب نفس العالم كل مرة، أو سيبه فاضي وهنختارلك واحد عشوائي
+          </p>
+          <input
+            type="text"
+            id="storySeedInput"
+            class="seedInput"
+            maxlength="24"
+            autocomplete="off"
+            spellcheck="false"
+            data-i18n-ph="seed.placeholder"
+            placeholder="Seed"
+          />
+          <p class="subtitle" id="storySeedLast"></p>
+          <button class="menuBtn" id="storySeedStartBtn" data-i18n="seed.start">
+            ▶️ ابدأ القصة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="storySeedBackBtn"
+            data-i18n="common.back"
+          >
+            🔙 رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="singScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h1 data-i18n="sing.title">🎤 غنيها يا معلم</h1>
+          <p class="subtitle" data-i18n="sing.sub">
+            اختار أغنية من جهازك، واللعبة تولّدلك موجات أعداء على إيقاعها
+          </p>
+          <input
+            type="file"
+            id="singFileInput"
+            accept="audio/*"
+            class="hidden"
+          />
+          <button class="menuBtn" id="singPickBtn" data-i18n="sing.pick">
+            🎵 اختار أغنية من جهازك
+          </button>
+          <p class="subtitle" id="singStatusText"></p>
+          <button
+            class="menuBtn hidden"
+            id="singStartBtn"
+            data-i18n="sing.start"
+          >
+            ▶️ ابدأ
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="singBackBtn"
+            data-i18n="common.back"
+          >
+            🔙 رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="singResultScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="sing.doneTitle">🎶 خلصت الأغنية!</h2>
+          <p class="subtitle" id="singResultText"></p>
+          <button
+            class="menuBtn"
+            id="singResultBackBtn"
+            data-i18n="common.backMenu"
+          >
+            رجوع للقائمة
+          </button>
+        </div>
+      </div>
+
+      <div id="timeAttackResultScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="ta.title">⏱️ نتيجة تحدي الوقت</h2>
+          <p class="subtitle" id="timeAttackResultText"></p>
+          <button
+            class="menuBtn"
+            id="timeAttackRetryBtn"
+            data-i18n="common.retry"
+          >
+            إعادة المحاولة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="timeAttackBackBtn"
+            data-i18n="common.backMenu"
+          >
+            رجوع للقائمة
+          </button>
+        </div>
+      </div>
+
+      <div id="survivalResultScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="sv.title">🌊 انتهى وضع البقاء</h2>
+          <p class="subtitle" id="survivalResultText"></p>
+          <button
+            class="menuBtn"
+            id="survivalRetryBtn"
+            data-i18n="common.retry"
+          >
+            إعادة المحاولة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="survivalBackBtn"
+            data-i18n="common.backMenu"
+          >
+            رجوع للقائمة
+          </button>
+        </div>
+      </div>
+
+      <div id="practiceResultScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="pr.title">🧪 نتيجة التمرين</h2>
+          <p class="subtitle" id="practiceResultText"></p>
+          <button
+            class="menuBtn"
+            id="practiceRetryBtn"
+            data-i18n="common.retry"
+          >
+            إعادة المحاولة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="practiceBackBtn"
+            data-i18n="common.backLevels"
+          >
+            رجوع لاختيار المرحلة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="practiceMenuBtn"
+            data-i18n="common.mainMenu"
+          >
+            القائمة الرئيسية
+          </button>
+        </div>
+      </div>
+
+      <div id="scoreAttackResultScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="sa.title">🎯 نتيجة تحدي النقاط</h2>
+          <p class="subtitle" id="scoreAttackResultText"></p>
+          <button
+            class="menuBtn"
+            id="scoreAttackRetryBtn"
+            data-i18n="common.retry"
+          >
+            إعادة المحاولة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="scoreAttackBackBtn"
+            data-i18n="common.backLevels"
+          >
+            رجوع لاختيار المرحلة
+          </button>
+        </div>
+      </div>
+
+      <div id="upgradesScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="up.title">⭐ الترقيات الدائمة</h2>
+          <p class="subtitle" id="upgradePointsText">⭐ 0</p>
+          <div id="upgradesList"></div>
+          <button
+            class="menuBtn secondary"
+            id="closeUpgradesBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="shopScreen" class="screen hidden">
+        <div class="screenPanel shopPanel">
+          <h2 data-i18n="shop.title">🛒 متجر الـPower-ups</h2>
+          <p class="subtitle" id="shopCoinsText">🪙 0</p>
+          <p class="subtitle shopHint" data-i18n="shop.sub">
+            اكسب العملات من الجواهر والأعداء وإنهاء المراحل.
+          </p>
+          <div id="shopTabs">
+            <button
+              class="shopTab active"
+              id="shopTabPU"
+              data-i18n="shop.tabPU"
+            >
+              ⚡ Power-ups
+            </button>
+            <button class="shopTab" id="shopTabForms" data-i18n="shop.tabForms">
+              🎭 الأشكال
+            </button>
+          </div>
+          <p
+            class="subtitle shopHint hidden"
+            id="shopFormNote"
+            data-i18n="form.note"
+          >
+            الأشكال تغيير مظهر فقط.
+          </p>
+          <div id="shopMsg" role="status" aria-live="polite"></div>
+          <div id="shopList"></div>
+          <button
+            class="menuBtn secondary"
+            id="closeShopBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="mpRoomScreen" class="screen hidden">
+        <div class="screenPanel mpRoomPanel">
+          <h2 data-i18n="rooms.title">🌍 غرف اللاعبين</h2>
+          <div id="mpOfflineNotice" class="hidden">
+            <p class="subtitle" data-i18n="rooms.offline">
+              انت مش متصل بالانترنت يا عمي🙂🙂
+            </p>
+            <img src="offline-guy.png" alt="" class="offlineGuyImg" />
+          </div>
+
+          <div id="mpRoomJoinBox">
+            <input
+              type="text"
+              id="mpNickInput"
+              class="mpTextInput"
+              placeholder="اسمك في اللعبة"
+              data-i18n-ph="rooms.nickPh"
+              maxlength="14"
+            />
+            <label class="mpPrivateToggle" for="mpPrivateRoomChk">
+              <input type="checkbox" id="mpPrivateRoomChk" />
+              <span data-i18n="rooms.private"
+                >غرفة خاصة (تدخل بالكود بس - مش هتظهر في قايمة الغرف)</span
+              >
+            </label>
+            <div class="mpRoleRow">
+              <button
+                class="menuBtn"
+                id="mpCreateRoomBtn"
+                data-i18n="rooms.create"
+              >
+                إنشاء غرفة جديدة
+              </button>
+            </div>
+            <p class="mpSectionLabel" data-i18n="rooms.orCode">
+              أو انضم لغرفة بكود:
+            </p>
+            <div class="mpRoleRow">
+              <input
+                type="text"
+                id="mpJoinCodeInput"
+                class="mpTextInput mpCodeInput"
+                placeholder="كود الغرفة"
+                data-i18n-ph="rooms.codePh"
+                maxlength="16"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+              />
+              <button
+                class="menuBtn secondary"
+                id="mpJoinRoomBtn"
+                data-i18n="rooms.join"
+              >
+                انضمام
+              </button>
+            </div>
+            <p class="mpSectionLabel" data-i18n="rooms.orPublic">
+              أو اختار غرفة عامة فاضية:
+            </p>
+            <div id="mpPublicRoomList" class="mpPublicRoomList">
+              <p class="mpPublicRoomEmpty" data-i18n="rooms.searching">
+                جاري البحث عن غرف...
+              </p>
+            </div>
+            <p id="mpRoomStatusText" class="mpStatus"></p>
+          </div>
+
+          <div id="mpRoomInsideBox" class="hidden">
+            <div class="mpRoomCodeDisplay">
+              <span data-i18n="rooms.code">كود الغرفة:</span>
+              <span id="mpRoomCodeShown">-----</span>
+              <button class="mpSmallCopyBtn" id="mpCopyRoomCodeBtn">📋</button>
+            </div>
+
+            <p class="mpSectionLabel">
+              <span data-i18n="rooms.players">اللاعبين</span> (<span
+                id="mpPlayerCount"
+                >0</span
+              >/20):
+            </p>
+            <div id="mpPlayerList" class="mpPlayerList"></div>
+
+            <p class="mpSectionLabel" data-i18n="rooms.pickArena">
+              اختار الساحة:
+            </p>
+            <div id="mpArenaGrid" class="mpArenaGrid"></div>
+            <p id="mpArenaHint" class="mpArenaHint"></p>
+
+            <div class="mpRoleRow">
+              <button
+                class="menuBtn secondary"
+                id="mpReadyBtn"
+                data-i18n="rooms.ready"
+              >
+                جاهز ✅
+              </button>
+              <button
+                class="menuBtn"
+                id="mpStartRoomBtn"
+                data-i18n="rooms.startMatch"
+              >
+                ابدأ الماتش
+              </button>
+            </div>
+            <p id="mpRoomStatusText2" class="mpStatus"></p>
+            <button
+              class="menuBtn secondary"
+              id="mpLeaveRoomBtn"
+              data-i18n="rooms.leave"
+            >
+              مغادرة الغرفة
+            </button>
+          </div>
+
+          <button
+            class="menuBtn secondary"
+            id="mpRoomBackBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="mpLobbyScreen" class="screen hidden">
+        <div class="screenPanel">
+          <img src="mp-icon.png" alt="" class="mpLogo" />
+          <h2 data-i18n="lobby.title">⚔️ مواجهة 1×1 مباشرة</h2>
+          <p class="subtitle" data-i18n="lobby.sub">
+            اتصال مباشر بين جهازين - من غير سيرفر أو إنترنت وسيط
+          </p>
+
+          <div id="mpModeSelect" class="hidden">
+            <p class="mpSectionLabel" data-i18n="lobby.pickMode">
+              اختار الوضع:
+            </p>
+            <div class="mpModeGrid">
+              <button
+                class="mpModeBtn"
+                data-mode="versus"
+                data-i18n-html="lobby.versus"
+              >
+                ⚔️<br />مواجهة 1×1
+              </button>
+              <button
+                class="mpModeBtn"
+                data-mode="coop"
+                data-i18n-html="lobby.coop"
+              >
+                🤝<br />تعاوني ضد الموجات
+              </button>
+            </div>
+          </div>
+
+          <div id="mpRoleSelect" class="hidden">
+            <p class="mpSectionLabel" data-i18n="lobby.youAre">أنت هتكون:</p>
+            <div class="mpRoleRow">
+              <button class="menuBtn" id="mpHostBtn" data-i18n="lobby.host">
+                استضافة (Host)
+              </button>
+              <button
+                class="menuBtn secondary"
+                id="mpJoinBtn"
+                data-i18n="lobby.joinBtn"
+              >
+                انضمام (Join)
+              </button>
+            </div>
+          </div>
+
+          <!-- HOST FLOW -->
+          <div id="mpHostFlow" class="hidden mpFlow">
+            <p class="mpStep" data-i18n="lobby.h1">1️⃣ ابعت الكود ده لصاحبك:</p>
+            <textarea
+              id="mpHostOfferCode"
+              class="mpCodeBox"
+              readonly
+              placeholder="جاري توليد الكود..."
+              data-i18n-ph="lobby.generating"
+            ></textarea>
+            <button
+              class="menuBtn secondary mpSmallBtn"
+              id="mpCopyOfferBtn"
+              data-i18n="lobby.copyCode"
+            >
+              📋 نسخ الكود
+            </button>
+            <p class="mpStep" data-i18n="lobby.h2">
+              2️⃣ الصق الكود اللي هيرجعلك من صاحبك:
+            </p>
+            <textarea
+              id="mpHostAnswerInput"
+              class="mpCodeBox"
+              placeholder="الصق كود الرد هنا..."
+              data-i18n-ph="lobby.pasteAnswerPh"
+            ></textarea>
+            <button
+              class="menuBtn mpSmallBtn"
+              id="mpConnectHostBtn"
+              data-i18n="lobby.connect"
+            >
+              🔗 اتصال
+            </button>
+          </div>
+
+          <!-- JOIN FLOW -->
+          <div id="mpJoinFlow" class="hidden mpFlow">
+            <p class="mpStep" data-i18n="lobby.j1">
+              1️⃣ الصق الكود اللي جالك من صاحبك:
+            </p>
+            <textarea
+              id="mpJoinOfferInput"
+              class="mpCodeBox"
+              placeholder="الصق كود الاستضافة هنا..."
+              data-i18n-ph="lobby.pasteOfferPh"
+            ></textarea>
+            <button
+              class="menuBtn mpSmallBtn"
+              id="mpGenerateAnswerBtn"
+              data-i18n="lobby.genAnswer"
+            >
+              توليد كود الرد
+            </button>
+            <p class="mpStep" data-i18n="lobby.j2">
+              2️⃣ ابعت كود الرد ده لصاحبك يلزقه عنده:
+            </p>
+            <textarea
+              id="mpJoinAnswerCode"
+              class="mpCodeBox"
+              readonly
+              placeholder="هيظهر هنا بعد الخطوة اللي فوق"
+              data-i18n-ph="lobby.answerPh"
+            ></textarea>
+            <button
+              class="menuBtn secondary mpSmallBtn"
+              id="mpCopyAnswerBtn"
+              data-i18n="lobby.copyCode"
+            >
+              📋 نسخ الكود
+            </button>
+          </div>
+
+          <p id="mpStatusText" class="mpStatus"></p>
+          <button
+            class="menuBtn secondary"
+            id="mpBackBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="levelSelectScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="levels.title">اختيار المرحلة</h2>
+          <div id="levelGrid"></div>
+          <button
+            class="menuBtn secondary"
+            id="closeLevelSelectBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="settingsScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="set.title">الإعدادات</h2>
+          <div class="settingsRow">
+            <span data-i18n="set.sound">🔊 الصوت</span>
+            <button class="toggleBtn" id="soundToggleBtn"></button>
+          </div>
+          <div class="settingsRow">
+            <span data-i18n="set.vibration">📳 الاهتزاز</span>
+            <button class="toggleBtn" id="vibrationToggleBtn"></button>
+          </div>
+          <div class="settingsRow">
+            <span data-i18n="set.touch">🕹️ أزرار اللمس</span>
+            <button class="toggleBtn" id="touchControlsToggleBtn"></button>
+          </div>
+          <div class="settingsRow langRow">
+            <span data-i18n="set.language">🌐 اللغة</span>
+            <div id="langPicker" class="langPicker"></div>
+          </div>
+          <div class="settingsRow" id="skinSettingsRow"></div>
+          <button
+            class="menuBtn secondary"
+            id="closeSettingsBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="infoScreen" class="screen hidden">
+        <div class="screenPanel">
+          <div class="studioLogo">🕊️</div>
+          <h2>SEBOVA STUDIOS</h2>
+          <p class="subtitle" data-i18n="info.sub">أوبيتو</p>
+          <div class="howto">
+            <p><strong data-i18n="info.game">اللعبة:</strong> Air Blast Adventure</p>
+            <p>
+              <strong data-i18n="info.type">النوع:</strong>
+              <span data-i18n="info.typeVal">أكشن منصات 2D</span>
+            </p>
+            <p><strong data-i18n="info.version">الإصدار:</strong> 22.3</p>
+          </div>
+          <button class="menuBtn" id="openEncyclopediaBtn" type="button">
+            دليل اللعبة
+          </button>
+          <section
+            id="encyclopedia"
+            class="encyclopedia hidden"
+            aria-label="Encyclopedia"
+          >
+            <h3 id="encyclopediaTitle"></h3>
+            <div class="encyclopediaLayout">
+              <nav
+                id="encyclopediaNav"
+                class="encyclopediaNav"
+                aria-label="Encyclopedia categories"
+              ></nav>
+              <article
+                id="encyclopediaArticle"
+                class="encyclopediaArticle"
+                tabindex="-1"
+                aria-live="polite"
+              ></article>
+            </div>
+            <button
+              class="menuBtn secondary"
+              id="encyclopediaBackBtn"
+              type="button"
+            >
+              Back to game info
+            </button>
+          </section>
+          <button
+            class="menuBtn secondary"
+            id="closeInfoBtn"
+            data-i18n="common.backPlain"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+
+      <div id="pauseScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="pause.title">إيقاف مؤقت</h2>
+          <p id="pauseScoreText" class="subtitle"></p>
+          <button class="menuBtn" id="resumeBtn" data-i18n="pause.resume">
+            استئناف
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="restartFromPauseBtn"
+            data-i18n="pause.restart"
+          >
+            إعادة المرحلة
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="settingsFromPauseBtn"
+            data-i18n="menu.settings"
+          >
+            ⚙️ الإعدادات
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="menuFromPauseBtn"
+            data-i18n="common.mainMenu"
+          >
+            القائمة الرئيسية
+          </button>
+        </div>
+      </div>
+
+      <div id="gameOverScreen" class="screen hidden">
+        <div class="screenPanel">
+          <img
+            id="gameOverImg"
+            src=""
+            alt=""
+            style="
+              width: 96px;
+              height: 96px;
+              object-fit: cover;
+              border-radius: 10px;
+              display: block;
+              margin: 0 auto 10px;
+            "
+          />
+          <h2 class="gameOverTitle" data-i18n="go.title">انت مت!</h2>
+          <p id="gameOverLevelText"></p>
+          <p id="gameOverScoreText"></p>
+          <button class="menuBtn" id="retryBtn" data-i18n="common.retry">
+            إعادة المحاولة
+          </button>
+          <button class="menuBtn adBtn" id="adBtn" data-i18n="ad.btn">
+            📺 شاهد إعلان
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="menuFromGameOverBtn"
+            data-i18n="common.mainMenu"
+          >
+            القائمة الرئيسية
+          </button>
+        </div>
+      </div>
+
+      <div id="victoryScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 class="victoryTitle" data-i18n="vic.title">🏆 لقد فزت! 🏆</h2>
+          <p data-i18n="vic.text">لقد هزمت الزعيم النهائي وأنقذت العالم</p>
+          <p id="victoryMedalText"></p>
+          <p id="victoryGemsText"></p>
+          <p id="victoryScoreText"></p>
+          <p
+            id="victoryPerfectRunText"
+            style="color: #a78bfa; font-weight: bold"
+          ></p>
+          <p
+            id="victoryGhostText"
+            style="color: #c9c9ff; font-weight: bold"
+          ></p>
+          <p
+            id="victorySkinUnlock"
+            style="color: #ffd166; font-weight: bold"
+          ></p>
+          <p
+            id="victoryModesUnlock"
+            style="color: #5cff8a; font-weight: bold"
+            data-i18n="vic.modesUnlocked"
+          >🔓 اتفتحت كل الأوضاع!</p>
+          <button class="menuBtn" id="playAgainBtn" data-i18n="vic.again">
+            اللعب مرة أخرى
+          </button>
+          <button
+            class="menuBtn secondary"
+            id="menuFromVictoryBtn"
+            data-i18n="common.mainMenu"
+          >
+            القائمة الرئيسية
+          </button>
+        </div>
+      </div>
+
+      <div id="levelCompleteScreen" class="screen hidden">
+        <div class="screenPanel">
+          <h2 data-i18n="lc.title">✅ اجتزت المرحلة!</h2>
+          <p id="levelCompleteText"></p>
+          <p id="levelCompleteScoreText"></p>
+          <p id="medalText" style="font-size: 20px"></p>
+          <p id="perfectRunText" style="color: #a78bfa; font-weight: bold"></p>
+            <button class="menuBtn" id="nextLevelBtn" data-i18n="lc.next">
+            المرحلة التالية
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="mp.js"></script>
+    <script src="mp-room-net.js"></script>
+    <script src="game.js"></script>
+    <script src="encyclopedia.js"></script>
+    <script>
+      // Connection-check splash: shown once when the game opens, before the
+      // player even reaches the menu. Offline → angry sponge, no text.
+      // Online → no-face guy + "النت شغال كله تمام".
+      //
+      // navigator.onLine only means the device THINKS it has a network
+      // interface (connected to Wi-Fi/data) — it says true even on a Wi-Fi
+      // with no real internet (captive portal, dead router, blocked DNS),
+      // so it's not enough on its own to claim "النت شغال كله تمام". The
+      // "all good" message now only appears once a real network request
+      // actually succeeds.
+      (function () {
+        const overlay = document.getElementById("connCheckOverlay");
+        const img = document.getElementById("connCheckImg");
+        const text = document.getElementById("connCheckText");
+        if (!overlay || !img || !text) return;
+
+        function showOffline() {
+          img.src = "conn-offline.png";
+          img.alt = "";
+          text.classList.add("hidden");
+        }
+        function showOnline() {
+          img.src = "conn-online.png";
+          img.alt = "";
+          text.textContent = window.t ? window.t("conn.ok") : "✅";
+          text.classList.remove("hidden");
+        }
+
+        async function reallyOnline() {
+          if (!navigator.onLine) return false; // quick disqualify — no interface at all
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 3000);
+            // no-cors: we can't read the response, we only care whether the
+            // request actually reaches somewhere and comes back at all.
+            await fetch("https://www.gstatic.com/generate_204", {
+              mode: "no-cors",
+              cache: "no-store",
+              signal: controller.signal,
+            });
+            clearTimeout(timer);
+            return true;
+          } catch (e) {
+            return false; // timed out, DNS failed, connection refused, etc.
+          }
+        }
+
+        showOffline(); // safest default while checking — never claim "all good" before it's actually confirmed
+        overlay.classList.remove("hidden");
+
+        let dismissed = false;
+        function dismiss() {
+          if (dismissed) return;
+          dismissed = true;
+          overlay.classList.add("hidden");
+          overlay.removeEventListener("click", dismiss);
+        }
+        overlay.addEventListener("click", dismiss);
+
+        reallyOnline().then((ok) => {
+          if (ok) showOnline();
+          setTimeout(dismiss, ok ? 1400 : 900);
+        });
+        setTimeout(dismiss, 4200); // hard safety cap regardless of how the check goes
+      })();
+    </script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-database-compat.js"></script>
+    <script src="mp-lobby.js"></script>
+    <script>
+      // Development notice: closes on the OK button.
+      (function () {
+        var box = document.getElementById("devNotice");
+        var btn = document.getElementById("devNoticeOkBtn");
+        if (!box || !btn) return;
+        try { if (sessionStorage.getItem("abh_notice_ack")) box.classList.add("hidden"); } catch (e) {}
+        btn.addEventListener("click", function () {
+          box.classList.add("hidden");
+          try { sessionStorage.setItem("abh_notice_ack", "1"); } catch (e) {} // profile switches reload the page: don't nag again in this tab
+        });
+      })();
+    </script>
+    <script>
+      // Ad button (game-over screen). The videos are added later; for now it opens a placeholder.
+      (function () {
+        var btn = document.getElementById("adBtn"),
+          box = document.getElementById("adOverlay"),
+          close = document.getElementById("adCloseBtn");
+        if (!btn || !box || !close) return;
+        btn.addEventListener("click", function () {
+          box.classList.remove("hidden");
+        });
+        close.addEventListener("click", function () {
+          box.classList.add("hidden");
+        });
+      })();
+    </script>
+  </body>
+</html>
